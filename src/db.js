@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { seed } from './seed.js';
+import { seedLabs } from './labseed.js';
 
 export const MIGRATIONS = [
   // v1 — первая версия сайта
@@ -212,6 +213,147 @@ export const MIGRATIONS = [
     updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   );
   `,
+  // v4 — ЛЗ 12 (ИИ-подсказка специалиста) и ЛЗ 13 (ИИ-ассистент менеджера проекта)
+  `
+  -- ЛЗ 12: каждая подсказка. Текст жалобы НЕ хранится — только длина (минимизация персональных данных).
+  CREATE TABLE ai_suggestions (
+    id             INTEGER PRIMARY KEY,
+    created_at     TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    user_id        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    source         TEXT NOT NULL CHECK (source IN ('ai','rules')),
+    model          TEXT,
+    prompt_version TEXT,
+    label          TEXT,                       -- NULL = отказ («не уверен»)
+    latency_ms     INTEGER,
+    text_length    INTEGER NOT NULL,
+    accepted       INTEGER,                    -- 1 — записались к подсказанной специальности, 0 — выбрали другое
+    appointment_id INTEGER REFERENCES appointments(id) ON DELETE SET NULL
+  );
+  CREATE INDEX ai_sugg_date ON ai_suggestions(created_at);
+
+  -- ЛЗ 13: черновики статус-отчётов, журнал проверки и замеры времени
+  CREATE TABLE pm_reports (
+    id             INTEGER PRIMARY KEY,
+    created_at     TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    created_by     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    repo           TEXT NOT NULL,
+    period_from    TEXT NOT NULL,
+    period_to      TEXT NOT NULL,
+    facts_json     TEXT NOT NULL,
+    facts_source   TEXT NOT NULL,              -- github / git / нет данных
+    prompt_version TEXT NOT NULL,
+    source         TEXT NOT NULL CHECK (source IN ('ai','template')),
+    model          TEXT,
+    draft          TEXT NOT NULL,
+    raw_output     TEXT,
+    gen_seconds    REAL,
+    auto_flags     TEXT NOT NULL DEFAULT '[]', -- числа из черновика, которых нет в фактах
+    final_text     TEXT,
+    verified_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    verified_at    TEXT
+  );
+  CREATE TABLE pm_checks (
+    id         INTEGER PRIMARY KEY,
+    report_id  INTEGER NOT NULL REFERENCES pm_reports(id) ON DELETE CASCADE,
+    claim      TEXT NOT NULL,                  -- что написала модель
+    actual     TEXT NOT NULL DEFAULT '',       -- как на самом деле
+    verdict    TEXT NOT NULL CHECK (verdict IN ('ok','semantic','style')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE TABLE pm_time_log (
+    id         INTEGER PRIMARY KEY,
+    report_id  INTEGER REFERENCES pm_reports(id) ON DELETE SET NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('manual','generation','verification','editing','development')),
+    minutes    REAL NOT NULL CHECK (minutes > 0),
+    note       TEXT NOT NULL DEFAULT '',
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  `,
+
+  // v5 — мобильное приложение: данные 15 лабораторных, доска задач команды и история переходов
+  `
+  -- Универсальное хранилище лабораторных: каждая запись — JSON по схеме из public/app/js/labs/schema.js
+  CREATE TABLE lab_items (
+    id         INTEGER PRIMARY KEY,
+    lab        INTEGER NOT NULL CHECK (lab BETWEEN 1 AND 15),
+    kind       TEXT NOT NULL,                 -- вид записи внутри лабораторной (vacancy, risk, story…)
+    data       TEXT NOT NULL DEFAULT '{}',    -- поля записи (JSON)
+    example    INTEGER NOT NULL DEFAULT 0,    -- 1 — учебный пример, команда заменяет своими данными
+    position   INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX lab_items_kind ON lab_items(lab, kind, position);
+
+  -- ЛЗ 2 и ЛЗ 9: доска задач команды
+  CREATE TABLE tasks (
+    id         INTEGER PRIMARY KEY,
+    title      TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'Backlog'
+               CHECK (status IN ('Backlog','Ready','In progress','Review','Blocked','Done')),
+    size       TEXT CHECK (size IN ('S','M','L')),
+    owner      TEXT,
+    iteration  TEXT,
+    risk_id    TEXT,
+    type       TEXT NOT NULL DEFAULT 'story' CHECK (type IN ('story','bug','tech','risk')),
+    example    INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  -- Каждый переход статуса с датой: из этого считаются время цикла, throughput, WIP и CFD
+  CREATE TABLE task_events (
+    id         INTEGER PRIMARY KEY,
+    task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    from_status TEXT,
+    to_status  TEXT NOT NULL,
+    at         TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX task_events_task ON task_events(task_id, at);
+  `,
+
+  // v6 — ИИ-ассистент владельца в приложении: переписка хранится в базе
+  `
+  CREATE TABLE assistant_messages (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role       TEXT NOT NULL CHECK (role IN ('user','assistant')),
+    text       TEXT NOT NULL,
+    source     TEXT CHECK (source IN ('ai','rules')),  -- кто ответил: модель или запасные правила
+    model      TEXT,                                    -- например qwen2.5:3b
+    latency_ms INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX assistant_messages_user ON assistant_messages(user_id, id);
+  `,
+
+  // v7 — оценка ответов ассистента, подсказанный врач, вес и прививки питомца
+  `
+  ALTER TABLE assistant_messages ADD COLUMN rating INTEGER CHECK (rating IN (-1, 1));   -- 👍 = 1, 👎 = -1
+  ALTER TABLE assistant_messages ADD COLUMN specialty TEXT;                              -- к какому врачу подсказал записаться
+  ALTER TABLE assistant_messages ADD COLUMN emergency INTEGER NOT NULL DEFAULT 0;
+
+  -- Вес, который владелец записал сам (вес с приёмов берётся из records.weight_kg)
+  CREATE TABLE pet_weights (
+    id         INTEGER PRIMARY KEY,
+    pet_id     INTEGER NOT NULL REFERENCES pets(id) ON DELETE CASCADE,
+    date       TEXT NOT NULL,
+    weight_kg  REAL NOT NULL CHECK (weight_kg > 0 AND weight_kg < 200),
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX pet_weights_pet ON pet_weights(pet_id, date);
+
+  -- Прививки, сделанные не у нас или до приложения (прививки с приёмов берутся из записей на вакцинацию)
+  CREATE TABLE vaccinations (
+    id         INTEGER PRIMARY KEY,
+    pet_id     INTEGER NOT NULL REFERENCES pets(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    date       TEXT NOT NULL,
+    next_date  TEXT,                    -- когда повторить; пусто — через год
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX vaccinations_pet ON vaccinations(pet_id, date);
+  `,
 ];
 
 function migrate(db) {
@@ -235,7 +377,7 @@ export function openDb(path = process.env.CLINIC_DB || 'data/clinic.db', { demo 
   db.exec('PRAGMA foreign_keys = ON;');
   if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   migrate(db);
-  if (demo) seed(db);
+  if (demo) { seed(db); seedLabs(db); }
   return db;
 }
 
