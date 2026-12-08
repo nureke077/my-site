@@ -311,6 +311,21 @@ export const MIGRATIONS = [
   );
   CREATE INDEX task_events_task ON task_events(task_id, at);
   `,
+
+  // v6 — ИИ-ассистент владельца в приложении: переписка хранится в базе
+  `
+  CREATE TABLE assistant_messages (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role       TEXT NOT NULL CHECK (role IN ('user','assistant')),
+    text       TEXT NOT NULL,
+    source     TEXT CHECK (source IN ('ai','rules')),  -- кто ответил: модель или запасные правила
+    model      TEXT,                                    -- например qwen2.5:3b
+    latency_ms INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX assistant_messages_user ON assistant_messages(user_id, id);
+  `,
 ];
 
 function migrate(db) {

@@ -31,6 +31,7 @@ export default async function home() {
       ${next ? `<div class="hero"><p>Ближайший приём</p><h2>${esc(when(next.starts_at))}</h2><p>${esc(next.pet_name)} · ${esc(next.service_name)}<br>${esc(next.vet_name)} · ${esc(next.branch_name ?? '')}</p></div>`
         : '<div class="hero"><h2>Записей нет</h2><p>Запишитесь к врачу — свободное время видно сразу.</p><img src="/art/pet/cat.svg" alt=""></div>'}
       <div class="btns"><a class="btn accent block" href="#/book">📅 Записаться на приём</a></div>
+      <div class="grid2 quick"><a class="tile" href="#/assistant"><b>🤖</b><span>Спросить ИИ-ассистента</span></a><a class="tile" href="#/clinic"><b>🗺️</b><span>Филиалы на карте</span></a></div>
       <div class="section-title"><h3>Мои питомцы</h3><a href="#/pets">Все</a></div>
       <div class="rows">${my.pets.map((p) => `<a class="row" href="#/pets"><span class="ri"><img src="${p.has_photo ? `/pets/${p.id}/photo` : `/art/pet/${({ Кошка: 'cat', Собака: 'dog', Кролик: 'rabbit', Птица: 'bird', Грызун: 'rodent', Хорёк: 'ferret' })[p.species] ?? 'paw'}.svg`}" alt=""></span><span class="rt"><b>${esc(p.name)}</b><span>${esc(p.species)}${p.breed ? `, ${esc(p.breed)}` : ''}</span></span><span class="chev">›</span></a>`).join('') || '<p class="empty">Добавьте питомца</p>'}</div>
       ${tiles}` };

@@ -7,6 +7,8 @@ import { localDate, localDateTime, addDays, isDate, isTime, weekday } from '../u
 import { slotProblem } from '../schedule.js';
 import { checkBookingDate, BOOK_DAYS_AHEAD } from './client.js';
 import { markSuggestion, evalRuns } from './ai.js';
+import { answer as assistantAnswer } from '../ai/assistant.js';
+import { available as aiAvailable, OLLAMA_MODEL } from '../ai/ollama.js';
 import { savings } from './pm.js';
 import { collectFacts, DEFAULT_REPO } from '../pm/facts.js';
 import { makeDraft, autoCheck, disclosure, PROMPT_VERSION } from '../pm/report.js';
@@ -153,6 +155,31 @@ export default function register(app) {
     }
     log(db, ctx.user.id, 'Отзыв (приложение)', `${a.vet_name}: ${rating}/5`);
     json(res, { ok: true }, 201);
+  });
+
+  // ---------- ИИ-ассистент владельца ----------
+  route('GET', '/api/assistant', async (ctx, res) => {
+    need(ctx, ['client']);
+    const messages = db.prepare('SELECT id, role, text, source, model, latency_ms, created_at FROM assistant_messages WHERE user_id = ? ORDER BY id DESC LIMIT 50')
+      .all(ctx.user.id).reverse();
+    json(res, { messages, model: OLLAMA_MODEL, engine: 'Ollama', available: await aiAvailable() });
+  });
+
+  route('POST', '/api/assistant', async (ctx, res, req) => {
+    const f = await mutate(ctx, req, ['client']);
+    const text = String(f.text ?? '').trim().slice(0, 500);
+    if (!text) throw new HttpError(400, 'Напишите вопрос');
+    const r = await assistantAnswer(db, ctx.user.id, text, localDateTime());
+    const add = db.prepare('INSERT INTO assistant_messages (user_id, role, text, source, model, latency_ms) VALUES (?, ?, ?, ?, ?, ?)');
+    add.run(ctx.user.id, 'user', text, null, null, null);
+    const id = Number(add.run(ctx.user.id, 'assistant', r.text, r.source, r.model, r.latencyMs).lastInsertRowid);
+    json(res, { id, role: 'assistant', text: r.text, source: r.source, model: r.model, latency_ms: r.latencyMs }, 201);
+  });
+
+  route('DELETE', '/api/assistant', async (ctx, res, req) => {
+    await mutate(ctx, req, ['client']);
+    db.prepare('DELETE FROM assistant_messages WHERE user_id = ?').run(ctx.user.id);
+    json(res, { ok: true });
   });
 
   route('POST', '/api/pets', async (ctx, res, req) => {

@@ -99,6 +99,36 @@ test('права: владелец не видит лабораторные; з�
   assert.equal((await call(c, `/api/appointments/${id}/cancel`, 'POST', {})).status, 200);
 });
 
+test('ИИ-ассистент: переписка в базе, запасные правила без модели, права', async () => {
+  const prev = process.env.AI_MODE;
+  process.env.AI_MODE = 'rules'; // без Ollama — отвечают правила, тест не зависит от модели
+  try {
+    const c = await login('client@khvost.local', 'Client12345');
+    const a = await login('admin@khvost.local', 'Admin12345');
+    assert.equal((await call(a, '/api/assistant')).status, 403, 'ассистент — только для владельца');
+    assert.equal((await call(c, '/api/assistant', 'POST', { text: 'привет' }, 'wrong')).status, 403, 'CSRF');
+    assert.equal((await call(c, '/api/assistant', 'POST', { text: '  ' })).status, 400);
+    const status = await (await call(c, '/api/assistant')).json();
+    assert.equal(status.model, 'qwen2.5:3b');
+    assert.equal(status.engine, 'Ollama');
+
+    const urgent = await (await call(c, '/api/assistant', 'POST', { text: 'собака отравилась, рвота с кровью' })).json();
+    assert.equal(urgent.source, 'rules');
+    assert.match(urgent.text, /круглосуточн/);
+    const where = await (await call(c, '/api/assistant', 'POST', { text: 'Где ваши филиалы?' })).json();
+    assert.match(where.text, /филиал/);
+
+    const hist = await (await call(c, '/api/assistant')).json();
+    assert.deepEqual(hist.messages.map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
+    const uid = c.user.id;
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM assistant_messages WHERE user_id = ?').get(uid).n, 4, 'сохранено в таблице assistant_messages');
+    assert.equal((await call(c, '/api/assistant', 'DELETE', {})).status, 200);
+    assert.equal((await (await call(c, '/api/assistant')).json()).messages.length, 0);
+  } finally {
+    if (prev === undefined) delete process.env.AI_MODE; else process.env.AI_MODE = prev;
+  }
+});
+
 test('приложение: перенос записи и отзыв после приёма', async () => {
   const c = await login('client@khvost.local', 'Client12345');
   const my = await (await call(c, '/api/my')).json();

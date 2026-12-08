@@ -7,11 +7,12 @@ import clinic from './screens/clinic.js';
 import book from './screens/book.js';
 import pets from './screens/pets.js';
 import profile from './screens/profile.js';
+import assistant from './screens/assistant.js';
 import { labsList, labScreen, sectionScreen } from './screens/labs.js';
 
 // Маршруты: путь → экран. :n и :i — параметры.
 const ROUTES = [
-  ['home', home], ['login', login], ['clinic', clinic], ['book', book], ['pets', pets], ['profile', profile],
+  ['home', home], ['login', login], ['clinic', clinic], ['book', book], ['pets', pets], ['profile', profile], ['assistant', assistant],
   ['labs', labsList], ['lab/:n', labScreen], ['lab/:n/s/:i', sectionScreen],
 ];
 
@@ -28,7 +29,7 @@ function match(path) {
 function tabs() {
   const u = state.user;
   if (!u) return [['home', '🏠', 'Главная'], ['clinic', '🏥', 'Клиника'], ['login', '👤', 'Войти']];
-  if (u.role === 'client') return [['home', '🏠', 'Главная'], ['book', '📅', 'Запись'], ['pets', '🐾', 'Питомцы'], ['profile', '👤', 'Профиль']];
+  if (u.role === 'client') return [['home', '🏠', 'Главная'], ['book', '📅', 'Запись'], ['assistant', '🤖', 'Ассистент'], ['pets', '🐾', 'Питомцы'], ['profile', '👤', 'Профиль']];
   return [['home', '🏠', 'Главная'], ['clinic', '🏥', 'Клиника'], ['labs', '🧪', 'Лабы 1–15'], ['profile', '👤', 'Профиль']];
 }
 

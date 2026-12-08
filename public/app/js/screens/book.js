@@ -72,6 +72,10 @@ export default async function book() {
         toast('Вы записаны! 🎉'); go('pets');
       } catch (err) { toast(err.message, true); loadSlots(); }
     });
-    loadSlots();
+    // Пришли с карты по кнопке «Записаться» — сразу выбираем этот филиал
+    if (state.bookBranch) {
+      f.branch.value = state.bookBranch; state.bookBranch = null;
+      f.branch.dispatchEvent(new Event('change'));
+    } else loadSlots();
   } };
 }
