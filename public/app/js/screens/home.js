@@ -30,10 +30,11 @@ export default async function home() {
     return { title: `Здравствуйте, ${u.name.split(' ')[0]}!`, sub: 'Доктор Хвост', html: `
       ${next ? `<div class="hero"><p>Ближайший приём</p><h2>${esc(when(next.starts_at))}</h2><p>${esc(next.pet_name)} · ${esc(next.service_name)}<br>${esc(next.vet_name)} · ${esc(next.branch_name ?? '')}</p></div>`
         : '<div class="hero"><h2>Записей нет</h2><p>Запишитесь к врачу — свободное время видно сразу.</p><img src="/art/pet/cat.svg" alt=""></div>'}
+      ${my.reminders.map((r) => `<a class="alert ${r.overdue ? 'bad' : ''}" href="#/pet/${r.pet_id}">💉 <div><b>${esc(r.pet_name)}:</b> ${esc(r.text)}<br><span class="small">Нажмите, чтобы записаться</span></div><span class="chev">›</span></a>`).join('')}
       <div class="btns"><a class="btn accent block" href="#/book">📅 Записаться на приём</a></div>
       <div class="grid2 quick"><a class="tile" href="#/assistant"><b>🤖</b><span>Спросить ИИ-ассистента</span></a><a class="tile" href="#/clinic"><b>🗺️</b><span>Филиалы на карте</span></a></div>
       <div class="section-title"><h3>Мои питомцы</h3><a href="#/pets">Все</a></div>
-      <div class="rows">${my.pets.map((p) => `<a class="row" href="#/pets"><span class="ri"><img src="${p.has_photo ? `/pets/${p.id}/photo` : `/art/pet/${({ Кошка: 'cat', Собака: 'dog', Кролик: 'rabbit', Птица: 'bird', Грызун: 'rodent', Хорёк: 'ferret' })[p.species] ?? 'paw'}.svg`}" alt=""></span><span class="rt"><b>${esc(p.name)}</b><span>${esc(p.species)}${p.breed ? `, ${esc(p.breed)}` : ''}</span></span><span class="chev">›</span></a>`).join('') || '<p class="empty">Добавьте питомца</p>'}</div>
+      <div class="rows">${my.pets.map((p) => `<a class="row" href="#/pet/${p.id}"><span class="ri"><img src="${p.has_photo ? `/pets/${p.id}/photo` : `/art/pet/${({ Кошка: 'cat', Собака: 'dog', Кролик: 'rabbit', Птица: 'bird', Грызун: 'rodent', Хорёк: 'ferret' })[p.species] ?? 'paw'}.svg`}" alt=""></span><span class="rt"><b>${esc(p.name)}</b><span>${esc(p.species)}${p.breed ? `, ${esc(p.breed)}` : ''}</span></span><span class="chev">›</span></a>`).join('') || '<p class="empty">Добавьте питомца</p>'}</div>
       ${tiles}` };
   }
 
@@ -47,6 +48,7 @@ export default async function home() {
       <p class="small">Проверки взяты из раздела «Перед сдачей» методички</p></div>
     ${tiles}
     <div class="grid2"><div class="tile"><b>${fmt(st.week, 0)}</b><span>записей на неделю</span></div><div class="tile"><b>${states[1].tasks.length}</b><span>задач на доске</span></div></div>
+    <a class="row card" href="#/ai-stats" style="margin-top:4px"><span class="ri">🤖</span><span class="rt"><b>ИИ-ассистент владельцев</b><span>Статистика вопросов и оценки 👍/👎</span></span><span class="chev">›</span></a>
     <div class="section-title"><h3>Лабораторные</h3><a href="#/labs">Все 15</a></div>
     <div class="rows">${progress.map(({ l, ok, total, items }) => `<a class="row" href="#/lab/${l.n}"><span class="ri">${l.icon}</span>
       <span class="rt"><b>Laboratory ${String(l.n).padStart(2, '0')} · ${esc(l.title)}</b><span>${total ? `${ok}/${total} проверок` : 'расчёт на данных сайта'} · ${items} записей</span></span><span class="chev">›</span></a>`).join('')}</div>` };

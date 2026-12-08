@@ -72,8 +72,22 @@ export default async function book() {
         toast('Вы записаны! 🎉'); go('pets');
       } catch (err) { toast(err.message, true); loadSlots(); }
     });
-    // Пришли с карты по кнопке «Записаться» — сразу выбираем этот филиал
-    if (state.bookBranch) {
+    // Пришли из напоминания о прививке — выбираем питомца и услугу вакцинации
+    if (state.bookVaccination) {
+      f.pet_id.value = String(state.bookVaccination); state.bookVaccination = null;
+      const vacc = [...f.service_id.options].find((o) => /акцин/i.test(o.text));
+      if (vacc) f.service_id.value = vacc.value;
+    }
+    // Пришли из чата с ассистентом — показываем только врачей подсказанной специальности
+    if (state.bookSpecialty) {
+      const spec = state.bookSpecialty; state.bookSpecialty = null;
+      if (state.bookComplaint) { f.complaint.value = state.bookComplaint; state.bookComplaint = null; }
+      [...f.vet_id.options].forEach((o) => { o.hidden = o.dataset.spec !== spec; });
+      const first = [...f.vet_id.options].find((o) => !o.hidden);
+      if (first) f.vet_id.value = first.value;
+      hint.innerHTML = `<div class="ai"><span class="badge">ИИ</span><div>Ассистент советует: <b>${esc(spec.toLowerCase())}</b>. Это подсказка, а не диагноз — врача можно сменить.</div></div>`;
+      loadSlots();
+    } else if (state.bookBranch) {
       f.branch.value = state.bookBranch; state.bookBranch = null;
       f.branch.dispatchEvent(new Event('change'));
     } else loadSlots();

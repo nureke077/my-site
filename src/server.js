@@ -111,6 +111,10 @@ export function createApp(db, { backupDir = process.env.CLINIC_BACKUPS || 'backu
   app.route('GET', '/app', async (ctx, res) => {
     send(res, 200, await readFile(join(PUBLIC, 'app', 'index.html')), { 'Cache-Control': 'no-cache' });
   });
+  // Service worker лежит в public/app/sw.js, но отдаётся из корня — так он может управлять страницей /app
+  app.route('GET', '/app-sw.js', async (ctx, res) => {
+    send(res, 200, await readFile(join(PUBLIC, 'app', 'sw.js')), { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
+  });
 
   async function serveStatic(res, pathname) {
     const file = normalize(join(PUBLIC, pathname.slice('/static/'.length)));

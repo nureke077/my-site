@@ -3,7 +3,7 @@
 // Модели в запрос даём только факты из базы: филиалы, услуги и цены, питомцы и записи этого владельца.
 // Если Ollama не запущена — отвечают запасные правила, приложение работает дальше.
 import { available, chat, OLLAMA_MODEL } from './ollama.js';
-import { classifyRules, ROUTE } from './triage.js';
+import { classifyRules, triage, ROUTE } from './triage.js';
 
 const HISTORY = 8; // сколько последних сообщений помнит ассистент
 
@@ -71,14 +71,45 @@ export function rulesAnswer(text, f) {
   return 'Я пока отвечаю без модели ИИ и могу подсказать адреса филиалов, цены, ваши записи и к какому врачу обратиться. Для остального звоните +7 7172 20 00 01.';
 }
 
+// К какому врачу записаться: та же классификация жалобы, что в подсказке при записи (ЛЗ 12).
+// Вопросы про адреса, цены и записи жалобой не считаем — кнопку «Записаться» не показываем.
+const NOT_COMPLAINT = /адрес|филиал|где |цен|стоит|стоим|сколько|когда|часы|график|телефон|мекенжай|баға|қанша/i;
+async function suggest(text) {
+  if (NOT_COMPLAINT.test(text)) return { specialty: null, emergency: false };
+  const r = await triage(text);
+  const route = r?.label ? ROUTE[r.label] : null;
+  return { specialty: route?.specialty ?? null, emergency: !!route?.emergency };
+}
+
 export async function answer(db, userId, text, now) {
   const f = clinicFacts(db, userId, now);
   const history = db.prepare('SELECT role, text FROM assistant_messages WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, HISTORY).reverse();
+  const hint = await suggest(text);
   if (await available()) {
-    const r = await chat([{ role: 'system', content: systemPrompt(f, now) }, ...history.map((m) => ({ role: m.role, content: m.text })), { role: 'user', content: text }],
+    // Специалиста уже выбрал классификатор ЛЗ 12 — сообщаем модели, чтобы текст совпадал с кнопкой «Записаться»
+    const note = hint.emergency ? '\nКлассификатор жалоб определил: НЕОТЛОЖНЫЙ случай.'
+      : hint.specialty ? `\nКлассификатор жалоб определил специалиста: ${hint.specialty}. Советуй записаться именно к нему, другого специалиста не называй.` : '';
+    const r = await chat([{ role: 'system', content: systemPrompt(f, now) + note }, ...history.map((m) => ({ role: m.role, content: m.text })), { role: 'user', content: text }],
       { options: { temperature: 0.3, num_predict: 300 } });
-    if (r?.text.trim()) return { text: r.text.trim(), source: 'ai', model: OLLAMA_MODEL, latencyMs: r.ms };
+    if (r?.text.trim()) return { text: r.text.trim(), source: 'ai', model: OLLAMA_MODEL, latencyMs: r.ms, ...hint };
   }
   const t0 = Date.now();
-  return { text: rulesAnswer(text, f), source: 'rules', model: null, latencyMs: Date.now() - t0 };
+  return { text: rulesAnswer(text, f), source: 'rules', model: null, latencyMs: Date.now() - t0, ...hint };
+}
+
+// Сводка для администратора: объём, кто отвечал, скорость, оценки владельцев
+export function assistantStats(db) {
+  const s = db.prepare(`SELECT
+      SUM(role = 'user') AS questions, COUNT(DISTINCT CASE WHEN role = 'user' THEN user_id END) AS users,
+      SUM(role = 'assistant' AND source = 'ai') AS ai, SUM(role = 'assistant' AND source = 'rules') AS rules,
+      ROUND(AVG(CASE WHEN role = 'assistant' AND source = 'ai' THEN latency_ms END)) AS ai_latency,
+      SUM(rating = 1) AS up, SUM(rating = -1) AS down, SUM(specialty IS NOT NULL) AS with_doctor, SUM(emergency = 1) AS emergency
+    FROM assistant_messages`).get();
+  const byDay = db.prepare(`SELECT substr(created_at, 1, 10) AS day, SUM(role = 'user') AS questions, SUM(rating = 1) AS up, SUM(rating = -1) AS down
+    FROM assistant_messages GROUP BY day ORDER BY day DESC LIMIT 14`).all().reverse();
+  const disliked = db.prepare(`SELECT a.id, a.text, a.source, a.created_at,
+      (SELECT q.text FROM assistant_messages q WHERE q.user_id = a.user_id AND q.id < a.id AND q.role = 'user' ORDER BY q.id DESC LIMIT 1) AS question
+    FROM assistant_messages a WHERE a.rating = -1 ORDER BY a.id DESC LIMIT 10`).all();
+  const rated = (s.up ?? 0) + (s.down ?? 0);
+  return { ...s, rated, upShare: rated ? s.up / rated : null, byDay, disliked, model: OLLAMA_MODEL };
 }

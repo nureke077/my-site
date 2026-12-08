@@ -18,19 +18,22 @@ export function bars(data, { height = 160, color = '#14a394', fmt = (v) => v } =
 }
 
 // Линия (например, кумулятивная кривая): points [{x, y}], y в [0..1] если share
-export function line(points, { height = 170, color = '#0b7d70', yFmt = (v) => `${Math.round(v * 100)}%`, xLabel = (x) => x, marks = [] } = {}) {
+// min — нижняя граница оси Y (по умолчанию 0); dots — точки на линии
+export function line(points, { height = 170, color = '#0b7d70', yFmt = (v) => `${Math.round(v * 100)}%`, xLabel = (x) => x, marks = [], min = 0, dots = false } = {}) {
   if (!points.length) return '';
   const left = 34; const bottom = 20; const plotH = height - bottom - 8;
   const xs = points.map((p) => p.x); const minX = Math.min(...xs); const maxX = Math.max(...xs);
-  const maxY = Math.max(...points.map((p) => p.y), 1e-9);
+  const maxY = Math.max(...points.map((p) => p.y), min + 1e-9);
   const sx = (x) => left + ((x - minX) / Math.max(maxX - minX, 1)) * (W - left - 6);
-  const sy = (y) => 8 + plotH - (y / maxY) * plotH;
+  const sy = (y) => 8 + plotH - ((y - min) / (maxY - min)) * plotH;
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join('');
+  const xt = [minX, Math.round((minX + maxX) / 2), maxX];
   return `<svg class="chart" viewBox="0 0 ${W} ${height}" role="img">
-    ${[0, 0.5, 1].map((f) => `<line class="grid" x1="${left}" x2="${W}" y1="${sy(maxY * f)}" y2="${sy(maxY * f)}"/><text class="tick" x="${left - 4}" y="${sy(maxY * f) + 4}" text-anchor="end">${esc(yFmt(maxY * f))}</text>`).join('')}
+    ${[0, 0.5, 1].map((f) => { const v = min + (maxY - min) * f; return `<line class="grid" x1="${left}" x2="${W}" y1="${sy(v)}" y2="${sy(v)}"/><text class="tick" x="${left - 4}" y="${sy(v) + 4}" text-anchor="end">${esc(yFmt(v))}</text>`; }).join('')}
     <path d="${d}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>
+    ${dots ? points.map((p) => `<circle cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="3.5" fill="${color}"/>`).join('') : ''}
     ${marks.map((m) => `<line x1="${sx(m.x)}" x2="${sx(m.x)}" y1="8" y2="${8 + plotH}" stroke="#cc4218" stroke-dasharray="3 3"/><text class="tick" x="${sx(m.x) + 3}" y="16" fill="#cc4218">${esc(m.label)}</text>`).join('')}
-    ${[minX, Math.round((minX + maxX) / 2), maxX].map((x) => `<text class="tick" x="${sx(x)}" y="${height - 5}" text-anchor="middle">${esc(xLabel(x))}</text>`).join('')}
+    ${xt.map((x, i) => `<text class="tick" x="${sx(x)}" y="${height - 5}" text-anchor="${['start', 'middle', 'end'][i]}">${esc(xLabel(x))}</text>`).join('')}
   </svg>`;
 }
 

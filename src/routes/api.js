@@ -1,13 +1,13 @@
 // JSON-API мобильного приложения (/app): вход, клиника, запись, лабораторные 01–15, доска задач.
 // Сессия — та же cookie, что у сайта. Изменяющие запросы требуют заголовок X-CSRF-Token.
-import { HttpError, json, send, sessionCookie } from '../http.js';
+import { HttpError, json, send, sessionCookie, readForm } from '../http.js';
 import { verifyPassword, createSession, destroySession } from '../auth.js';
 import { log, INVOICE_TOTAL_SQL } from '../db.js';
 import { localDate, localDateTime, addDays, isDate, isTime, weekday } from '../util.js';
 import { slotProblem } from '../schedule.js';
-import { checkBookingDate, BOOK_DAYS_AHEAD } from './client.js';
+import { checkBookingDate, BOOK_DAYS_AHEAD, savePhoto } from './client.js';
 import { markSuggestion, evalRuns } from './ai.js';
-import { answer as assistantAnswer } from '../ai/assistant.js';
+import { answer as assistantAnswer, assistantStats } from '../ai/assistant.js';
 import { available as aiAvailable, OLLAMA_MODEL } from '../ai/ollama.js';
 import { savings } from './pm.js';
 import { collectFacts, DEFAULT_REPO } from '../pm/facts.js';
@@ -98,7 +98,9 @@ export default function register(app) {
       .map((a) => ({ ...a, has_review: reviewed.has(a.id) }));
     const records = db.prepare(`SELECT r.*, a.starts_at FROM records r JOIN appointments a ON a.id = r.appointment_id
       JOIN pets p ON p.id = a.pet_id WHERE p.owner_id = ? ORDER BY a.starts_at DESC`).all(ctx.user.id);
-    json(res, { pets, appointments: appts, records, now: localDateTime() });
+    const today = localDate();
+    const reminders = pets.map((p) => reminderOf(p, today)).filter(Boolean);
+    json(res, { pets, appointments: appts, records, reminders, now: localDateTime() });
   });
 
   route('POST', '/api/book', async (ctx, res, req) => {
@@ -160,7 +162,8 @@ export default function register(app) {
   // ---------- ИИ-ассистент владельца ----------
   route('GET', '/api/assistant', async (ctx, res) => {
     need(ctx, ['client']);
-    const messages = db.prepare('SELECT id, role, text, source, model, latency_ms, created_at FROM assistant_messages WHERE user_id = ? ORDER BY id DESC LIMIT 50')
+    const messages = db.prepare(`SELECT id, role, text, source, model, latency_ms, rating, specialty, emergency, created_at
+      FROM assistant_messages WHERE user_id = ? ORDER BY id DESC LIMIT 50`)
       .all(ctx.user.id).reverse();
     json(res, { messages, model: OLLAMA_MODEL, engine: 'Ollama', available: await aiAvailable() });
   });
@@ -170,15 +173,133 @@ export default function register(app) {
     const text = String(f.text ?? '').trim().slice(0, 500);
     if (!text) throw new HttpError(400, 'Напишите вопрос');
     const r = await assistantAnswer(db, ctx.user.id, text, localDateTime());
-    const add = db.prepare('INSERT INTO assistant_messages (user_id, role, text, source, model, latency_ms) VALUES (?, ?, ?, ?, ?, ?)');
-    add.run(ctx.user.id, 'user', text, null, null, null);
-    const id = Number(add.run(ctx.user.id, 'assistant', r.text, r.source, r.model, r.latencyMs).lastInsertRowid);
-    json(res, { id, role: 'assistant', text: r.text, source: r.source, model: r.model, latency_ms: r.latencyMs }, 201);
+    const add = db.prepare('INSERT INTO assistant_messages (user_id, role, text, source, model, latency_ms, specialty, emergency) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    add.run(ctx.user.id, 'user', text, null, null, null, null, 0);
+    const id = Number(add.run(ctx.user.id, 'assistant', r.text, r.source, r.model, r.latencyMs, r.specialty, r.emergency ? 1 : 0).lastInsertRowid);
+    json(res, { id, role: 'assistant', text: r.text, source: r.source, model: r.model, latency_ms: r.latencyMs,
+      specialty: r.specialty, emergency: r.emergency ? 1 : 0, rating: null, created_at: localDateTime() }, 201);
+  });
+
+  // Оценка ответа: 1 — 👍, -1 — 👎, 0 — снять оценку
+  route('POST', '/api/assistant/:id/rate', async (ctx, res, req, { id }) => {
+    const f = await mutate(ctx, req, ['client']);
+    const rating = Number(f.rating);
+    if (![1, -1, 0].includes(rating)) throw new HttpError(400, 'Оценка: 1, -1 или 0');
+    const r = db.prepare("UPDATE assistant_messages SET rating = ? WHERE id = ? AND user_id = ? AND role = 'assistant'")
+      .run(rating || null, Number(id), ctx.user.id);
+    if (!r.changes) throw new HttpError(404);
+    json(res, { ok: true, rating: rating || null });
+  });
+
+  route('GET', '/api/assistant/stats', (ctx, res) => {
+    need(ctx, PM);
+    json(res, assistantStats(db));
   });
 
   route('DELETE', '/api/assistant', async (ctx, res, req) => {
     await mutate(ctx, req, ['client']);
     db.prepare('DELETE FROM assistant_messages WHERE user_id = ?').run(ctx.user.id);
+    json(res, { ok: true });
+  });
+
+  // ---------- карточка питомца: вес, прививки, история, фото ----------
+  const ownPet = (ctx, id) => {
+    const p = db.prepare(`SELECT p.*, (SELECT 1 FROM pet_photos ph WHERE ph.pet_id = p.id) AS has_photo FROM pets p WHERE p.id = ? AND p.owner_id = ?`)
+      .get(Number(id), ctx.user.id);
+    if (!p) throw new HttpError(404, 'Питомец не найден');
+    return p;
+  };
+  // Прививки: сделанные в клинике (завершённые записи на вакцинацию) + внесённые владельцем.
+  // Следующая — по дате «повторить», а если её нет — через год после последней.
+  const vaccInfo = (petId) => {
+    const clinic = db.prepare(`SELECT s.name, substr(a.starts_at, 1, 10) AS date, NULL AS next_date, NULL AS id, 'clinic' AS source
+      FROM appointments a JOIN services s ON s.id = a.service_id WHERE a.pet_id = ? AND s.is_vaccination = 1 AND a.status = 'done'`).all(petId);
+    const own = db.prepare(`SELECT name, date, next_date, id, 'owner' AS source FROM vaccinations WHERE pet_id = ?`).all(petId);
+    const list = [...clinic, ...own].map((v) => ({ ...v, due: v.next_date || addDays(v.date, 365) })).sort((a, b) => b.date.localeCompare(a.date));
+    const planned = db.prepare(`SELECT a.starts_at FROM appointments a JOIN services s ON s.id = a.service_id
+      WHERE a.pet_id = ? AND s.is_vaccination = 1 AND a.status IN ('booked','arrived') ORDER BY a.starts_at LIMIT 1`).get(petId)?.starts_at ?? null;
+    const next = list.length ? list.reduce((m, v) => (v.due > m ? v.due : m), list[0].due) : null; // последняя по сроку
+    return { list, next, planned };
+  };
+  const reminderOf = (pet, today) => {
+    const v = vaccInfo(pet.id);
+    if (v.planned) return null;
+    if (!v.next) return { pet_id: pet.id, pet_name: pet.name, due: null, overdue: true, text: 'нет данных о прививках' };
+    if (v.next > addDays(today, 30)) return null;
+    return { pet_id: pet.id, pet_name: pet.name, due: v.next, overdue: v.next < today, text: v.next < today ? `прививка просрочена с ${v.next}` : `прививка до ${v.next}` };
+  };
+
+  route('GET', '/api/pets/:id', (ctx, res, req, { id }) => {
+    need(ctx, ['client']);
+    const pet = ownPet(ctx, id);
+    const weights = [
+      ...db.prepare(`SELECT NULL AS id, substr(a.starts_at, 1, 10) AS date, r.weight_kg, 'vet' AS source FROM records r
+        JOIN appointments a ON a.id = r.appointment_id WHERE a.pet_id = ? AND r.weight_kg IS NOT NULL`).all(pet.id),
+      ...db.prepare("SELECT id, date, weight_kg, 'owner' AS source FROM pet_weights WHERE pet_id = ?").all(pet.id),
+    ].sort((a, b) => a.date.localeCompare(b.date));
+    const visits = db.prepare(`SELECT a.starts_at, s.name AS service, u.name AS vet, r.diagnosis, r.treatment, r.recommendations, r.weight_kg
+      FROM appointments a JOIN services s ON s.id = a.service_id JOIN users u ON u.id = a.vet_id LEFT JOIN records r ON r.appointment_id = a.id
+      WHERE a.pet_id = ? AND a.status = 'done' ORDER BY a.starts_at DESC`).all(pet.id);
+    const vacc = vaccInfo(pet.id);
+    json(res, { pet, weights, vaccinations: vacc.list, next_vaccination: vacc.next, planned_vaccination: vacc.planned, visits,
+      reminder: reminderOf(pet, localDate()), today: localDate() });
+  });
+
+  route('PUT', '/api/pets/:id', async (ctx, res, req, { id }) => {
+    const f = await mutate(ctx, req, ['client']);
+    const pet = ownPet(ctx, id);
+    if (!String(f.name ?? '').trim()) throw new HttpError(400, 'Укажите кличку');
+    if (f.birth_date && (!isDate(f.birth_date) || f.birth_date > localDate())) throw new HttpError(400, 'Неверная дата рождения');
+    db.prepare('UPDATE pets SET name = ?, species = ?, breed = ?, birth_date = ?, notes = ? WHERE id = ?')
+      .run(String(f.name).trim().slice(0, 40), String(f.species || 'Другое').slice(0, 20), String(f.breed ?? '').slice(0, 60), f.birth_date || null, String(f.notes ?? '').slice(0, 200), pet.id);
+    log(db, ctx.user.id, 'Питомец изменён (приложение)', pet.name);
+    json(res, { ok: true });
+  });
+
+  // Фото: multipart-форма, токен — в заголовке, как у остальных запросов приложения
+  route('POST', '/api/pets/:id/photo', async (ctx, res, req, { id }) => {
+    need(ctx, ['client']);
+    if (req.headers['x-csrf-token'] !== ctx.user.csrf) throw new HttpError(403, 'Сессия устарела, войдите снова');
+    const pet = ownPet(ctx, id);
+    const f = await readForm(req, { limit: 2 * 1024 * 1024 + 64 * 1024 });
+    if (!savePhoto(db, pet.id, f._files?.photo)) throw new HttpError(400, 'Выберите файл с фото.');
+    json(res, { ok: true });
+  });
+
+  route('POST', '/api/pets/:id/weights', async (ctx, res, req, { id }) => {
+    const f = await mutate(ctx, req, ['client']);
+    const pet = ownPet(ctx, id);
+    const w = Number(String(f.weight_kg ?? '').replace(',', '.'));
+    const date = f.date || localDate();
+    if (!(w > 0 && w < 200)) throw new HttpError(400, 'Вес — число в килограммах, например 4.2');
+    if (!isDate(date) || date > localDate()) throw new HttpError(400, 'Неверная дата');
+    const wid = Number(db.prepare('INSERT INTO pet_weights (pet_id, date, weight_kg) VALUES (?, ?, ?)').run(pet.id, date, Math.round(w * 100) / 100).lastInsertRowid);
+    json(res, { id: wid }, 201);
+  });
+
+  route('DELETE', '/api/weights/:id', async (ctx, res, req, { id }) => {
+    await mutate(ctx, req, ['client']);
+    const r = db.prepare('DELETE FROM pet_weights WHERE id = ? AND pet_id IN (SELECT id FROM pets WHERE owner_id = ?)').run(Number(id), ctx.user.id);
+    if (!r.changes) throw new HttpError(404);
+    json(res, { ok: true });
+  });
+
+  route('POST', '/api/pets/:id/vaccinations', async (ctx, res, req, { id }) => {
+    const f = await mutate(ctx, req, ['client']);
+    const pet = ownPet(ctx, id);
+    const name = String(f.name ?? '').trim().slice(0, 80);
+    if (!name) throw new HttpError(400, 'Укажите название прививки');
+    if (!isDate(f.date ?? '') || f.date > localDate()) throw new HttpError(400, 'Укажите дату прививки (не в будущем)');
+    if (f.next_date && (!isDate(f.next_date) || f.next_date <= f.date)) throw new HttpError(400, 'Дата повтора должна быть позже даты прививки');
+    const vid = Number(db.prepare('INSERT INTO vaccinations (pet_id, name, date, next_date) VALUES (?, ?, ?, ?)').run(pet.id, name, f.date, f.next_date || null).lastInsertRowid);
+    log(db, ctx.user.id, 'Прививка (приложение)', `${pet.name}: ${name} ${f.date}`);
+    json(res, { id: vid }, 201);
+  });
+
+  route('DELETE', '/api/vaccinations/:id', async (ctx, res, req, { id }) => {
+    await mutate(ctx, req, ['client']);
+    const r = db.prepare('DELETE FROM vaccinations WHERE id = ? AND pet_id IN (SELECT id FROM pets WHERE owner_id = ?)').run(Number(id), ctx.user.id);
+    if (!r.changes) throw new HttpError(404);
     json(res, { ok: true });
   });
 

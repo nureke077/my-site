@@ -17,8 +17,9 @@ export default async function pets() {
   const done = my.appointments.filter((a) => a.status === 'done').slice(0, 10);
   const byId = new Map(my.appointments.map((a) => [String(a.id), a]));
   return { title: 'Мои питомцы', fab: { label: 'Добавить питомца', onClick: addPet }, html: `
-    <div class="rows">${my.pets.map((p) => `<div class="row"><span class="ri"><img src="${p.has_photo ? `/pets/${p.id}/photo` : `/art/pet/${ART[p.species] ?? 'paw'}.svg`}" alt=""></span>
-      <span class="rt"><b>${esc(p.name)}</b><span>${esc(p.species)}${p.breed ? `, ${esc(p.breed)}` : ''}${p.notes ? ` · ⚠ ${esc(p.notes)}` : ''}</span></span></div>`).join('') || '<p class="empty">Питомцев пока нет — нажмите «+»</p>'}</div>
+    ${my.reminders.map((r) => `<a class="alert ${r.overdue ? 'bad' : ''}" href="#/pet/${r.pet_id}">💉 <div><b>${esc(r.pet_name)}:</b> ${esc(r.text)}</div><span class="chev">›</span></a>`).join('')}
+    <div class="rows">${my.pets.map((p) => `<a class="row" href="#/pet/${p.id}"><span class="ri"><img src="${p.has_photo ? `/pets/${p.id}/photo` : `/art/pet/${ART[p.species] ?? 'paw'}.svg`}" alt=""></span>
+      <span class="rt"><b>${esc(p.name)}</b><span>${esc(p.species)}${p.breed ? `, ${esc(p.breed)}` : ''}${p.notes ? ` · ⚠ ${esc(p.notes)}` : ''}</span></span><span class="chev">›</span></a>`).join('') || '<p class="empty">Питомцев пока нет — нажмите «+»</p>'}</div>
     <div class="section-title"><h3>Предстоящие записи</h3></div>
     <div class="rows">${upcoming.map((a) => `<div class="row"><span class="ri">📅</span><span class="rt"><b>${esc(when(a.starts_at))} · ${esc(a.pet_name)}</b><span>${esc(a.service_name)} · ${esc(a.vet_name)} · ${esc(a.branch_name ?? '')}</span></span>
       ${a.status === 'booked' && a.starts_at > my.now ? `<span class="acts"><button class="btn soft sm" data-move="${a.id}">Перенести</button><button class="btn danger sm" data-cancel="${a.id}">Отменить</button></span>` : `<span class="tag ${STATUS[a.status][1]}">${STATUS[a.status][0]}</span>`}</div>`).join('') || '<p class="empty">Записей нет. <a href="#/book">Записаться</a></p>'}</div>

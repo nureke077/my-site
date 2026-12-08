@@ -326,6 +326,34 @@ export const MIGRATIONS = [
   );
   CREATE INDEX assistant_messages_user ON assistant_messages(user_id, id);
   `,
+
+  // v7 — оценка ответов ассистента, подсказанный врач, вес и прививки питомца
+  `
+  ALTER TABLE assistant_messages ADD COLUMN rating INTEGER CHECK (rating IN (-1, 1));   -- 👍 = 1, 👎 = -1
+  ALTER TABLE assistant_messages ADD COLUMN specialty TEXT;                              -- к какому врачу подсказал записаться
+  ALTER TABLE assistant_messages ADD COLUMN emergency INTEGER NOT NULL DEFAULT 0;
+
+  -- Вес, который владелец записал сам (вес с приёмов берётся из records.weight_kg)
+  CREATE TABLE pet_weights (
+    id         INTEGER PRIMARY KEY,
+    pet_id     INTEGER NOT NULL REFERENCES pets(id) ON DELETE CASCADE,
+    date       TEXT NOT NULL,
+    weight_kg  REAL NOT NULL CHECK (weight_kg > 0 AND weight_kg < 200),
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX pet_weights_pet ON pet_weights(pet_id, date);
+
+  -- Прививки, сделанные не у нас или до приложения (прививки с приёмов берутся из записей на вакцинацию)
+  CREATE TABLE vaccinations (
+    id         INTEGER PRIMARY KEY,
+    pet_id     INTEGER NOT NULL REFERENCES pets(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    date       TEXT NOT NULL,
+    next_date  TEXT,                    -- когда повторить; пусто — через год
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX vaccinations_pet ON vaccinations(pet_id, date);
+  `,
 ];
 
 function migrate(db) {

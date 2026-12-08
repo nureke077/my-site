@@ -8,11 +8,13 @@ import book from './screens/book.js';
 import pets from './screens/pets.js';
 import profile from './screens/profile.js';
 import assistant from './screens/assistant.js';
+import aistats from './screens/aistats.js';
+import petCard from './screens/pet.js';
 import { labsList, labScreen, sectionScreen } from './screens/labs.js';
 
 // Маршруты: путь → экран. :n и :i — параметры.
 const ROUTES = [
-  ['home', home], ['login', login], ['clinic', clinic], ['book', book], ['pets', pets], ['profile', profile], ['assistant', assistant],
+  ['home', home], ['login', login], ['clinic', clinic], ['book', book], ['pets', pets], ['profile', profile], ['assistant', assistant], ['ai-stats', aistats], ['pet/:id', petCard],
   ['labs', labsList], ['lab/:n', labScreen], ['lab/:n/s/:i', sectionScreen],
 ];
 
@@ -51,7 +53,8 @@ export async function render() {
     view = { title: 'Ошибка', html: `<div class="err">${esc(e.message)}</div>` };
   }
   if (id !== renderId) return; // пользователь уже ушёл на другой экран
-  const active = path.split('/')[0] === 'lab' ? 'labs' : path.split('/')[0];
+  const top = path.split('/')[0];
+  const active = { lab: 'labs', pet: 'pets', 'ai-stats': 'home' }[top] ?? top;
   const keepToast = app.querySelector('.toast'); // уведомление переживает переход на другой экран
   app.innerHTML = `
     <header class="top">
@@ -73,6 +76,21 @@ export const go = (path) => { location.hash = `#/${path}`; };
 export const refresh = () => render();
 
 window.addEventListener('hashchange', render);
+
+// Установка на главный экран и работа без интернета (service worker — /app-sw.js).
+// Браузер разрешает это только на https или localhost; по Wi-Fi через http приложение работает как обычный сайт.
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('/app-sw.js', { scope: '/' })
+    .then(() => navigator.serviceWorker.ready)
+    .then(() => { document.documentElement.dataset.sw = 'ready'; }) // метка для проверки: офлайн-режим включён
+    .catch(() => { /* без офлайна — не страшно */ });
+}
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.installPrompt = e; });
+window.addEventListener('appinstalled', () => { state.installPrompt = null; toast('Приложение установлено'); });
+const onlineState = () => document.documentElement.classList.toggle('offline', !navigator.onLine);
+window.addEventListener('offline', () => { onlineState(); toast('Нет интернета — показываем сохранённые данные', true); });
+window.addEventListener('online', () => { onlineState(); toast('Снова онлайн'); render(); });
+onlineState();
 (async () => {
   try { state.user = (await api('/api/me')).user; } catch { state.user = null; }
   render();

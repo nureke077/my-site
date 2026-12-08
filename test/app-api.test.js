@@ -129,6 +129,75 @@ test('ИИ-ассистент: переписка в базе, запасные 
   }
 });
 
+test('ассистент: оценка 👍/👎, подсказка врача, статистика для администратора', async () => {
+  const prev = process.env.AI_MODE;
+  process.env.AI_MODE = 'rules';
+  try {
+    const c = await login('client@khvost.local', 'Client12345');
+    const a = await login('admin@khvost.local', 'Admin12345');
+    const skin = await (await call(c, '/api/assistant', 'POST', { text: 'кот чешется, выпадает шерсть, перхоть' })).json();
+    assert.equal(skin.specialty, 'Дерматолог', 'кнопка «Записаться к дерматологу»');
+    const price = await (await call(c, '/api/assistant', 'POST', { text: 'Сколько стоит вакцинация?' })).json();
+    assert.equal(price.specialty, null, 'на вопрос о цене врача не подсказываем');
+    const urgent = await (await call(c, '/api/assistant', 'POST', { text: 'собака отравилась, судороги' })).json();
+    assert.equal(urgent.emergency, 1);
+
+    assert.equal((await call(c, `/api/assistant/${skin.id}/rate`, 'POST', { rating: 1 })).status, 200);
+    assert.equal((await call(c, `/api/assistant/${price.id}/rate`, 'POST', { rating: -1 })).status, 200);
+    assert.equal((await call(c, `/api/assistant/${price.id}/rate`, 'POST', { rating: 5 })).status, 400);
+    assert.equal((await call(c, `/api/assistant/${price.id - 1}/rate`, 'POST', { rating: 1 })).status, 404, 'вопрос самого владельца оценить нельзя');
+    assert.equal((await call(c, '/api/assistant/stats')).status, 403);
+    const s = await (await call(a, '/api/assistant/stats')).json();
+    assert.equal(s.up, 1); assert.equal(s.down, 1); assert.equal(s.upShare, 0.5);
+    assert.equal(s.disliked[0].question, 'Сколько стоит вакцинация?');
+    assert.ok(s.with_doctor >= 1 && s.emergency >= 1);
+    await call(c, '/api/assistant', 'DELETE', {});
+  } finally {
+    if (prev === undefined) delete process.env.AI_MODE; else process.env.AI_MODE = prev;
+  }
+});
+
+test('карточка питомца: правка, вес, прививки и напоминание', async () => {
+  const c = await login('client@khvost.local', 'Client12345');
+  const id = Number((await (await call(c, '/api/pets', 'POST', { name: 'Тестик', species: 'Кошка' })).json()).id);
+  let card = await (await call(c, `/api/pets/${id}`)).json();
+  assert.equal(card.pet.name, 'Тестик');
+  assert.equal(card.reminder.text, 'нет данных о прививках');
+  assert.ok((await (await call(c, '/api/my')).json()).reminders.some((r) => r.pet_id === id), 'напоминание на главной');
+
+  assert.equal((await call(c, `/api/pets/${id}`, 'PUT', { name: 'Тестик', species: 'Кошка', breed: 'Сиамская', notes: 'боится' })).status, 200);
+  assert.equal((await call(c, `/api/pets/${id}/weights`, 'POST', { weight_kg: '0' })).status, 400);
+  assert.equal((await call(c, `/api/pets/${id}/weights`, 'POST', { weight_kg: '3,5', date: addDays(localDate(), -30) })).status, 201);
+  assert.equal((await call(c, `/api/pets/${id}/weights`, 'POST', { weight_kg: '3.9' })).status, 201);
+
+  // прививка 11 месяцев назад → повтор через месяц, напоминание есть; свежая — напоминания нет
+  const old = addDays(localDate(), -340);
+  assert.equal((await call(c, `/api/pets/${id}/vaccinations`, 'POST', { name: 'Нобивак', date: addDays(localDate(), 1) })).status, 400, 'не в будущем');
+  const v = await (await call(c, `/api/pets/${id}/vaccinations`, 'POST', { name: 'Нобивак Tricat', date: old })).json();
+  card = await (await call(c, `/api/pets/${id}`)).json();
+  assert.equal(card.pet.breed, 'Сиамская');
+  assert.deepEqual(card.weights.map((w) => w.weight_kg), [3.5, 3.9]);
+  assert.equal(card.next_vaccination, addDays(old, 365));
+  assert.equal(card.reminder.overdue, false);
+  await call(c, `/api/pets/${id}/vaccinations`, 'POST', { name: 'Бешенство', date: localDate() });
+  card = await (await call(c, `/api/pets/${id}`)).json();
+  assert.equal(card.reminder, null, 'после свежей прививки напоминания нет');
+
+  // чужой питомец недоступен
+  const other = db.prepare("SELECT id FROM pets WHERE owner_id <> ? LIMIT 1").get(c.user.id);
+  if (other) assert.equal((await call(c, `/api/pets/${other.id}`)).status, 404);
+  assert.equal((await call(c, `/api/vaccinations/${v.id}`, 'DELETE', {})).status, 200);
+});
+
+test('PWA: service worker, манифест и иконки', async () => {
+  const sw = await fetch(`${base}/app-sw.js`);
+  assert.equal(sw.status, 200);
+  assert.match(sw.headers.get('content-type'), /javascript/);
+  const m = await (await fetch(`${base}/static/app/manifest.webmanifest`)).json();
+  assert.equal(m.start_url, '/app');
+  for (const i of m.icons.filter((x) => x.type === 'image/png')) assert.equal((await fetch(`${base}${i.src}`)).status, 200);
+});
+
 test('приложение: перенос записи и отзыв после приёма', async () => {
   const c = await login('client@khvost.local', 'Client12345');
   const my = await (await call(c, '/api/my')).json();
