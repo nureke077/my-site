@@ -43,10 +43,11 @@ const FLASH = {
   denied: ['error', 'Это действие недоступно.'],
 };
 
-export function createApp(db, { backupDir = process.env.CLINIC_BACKUPS || 'backups', limiter = new LoginLimiter() } = {}) {
+export function createApp(db, { backupDir = process.env.CLINIC_BACKUPS || 'backups', limiter = new LoginLimiter(), pmFacts = null } = {}) {
   const routes = [];
   const app = {
     db,
+    pmFacts, // источник фактов для ЛЗ 13; в тестах подменяется, иначе — GitHub API
     limiter,
     backupDir: resolve(backupDir),
 

@@ -1,0 +1,11 @@
+{
+  "name": "Доктор Хвост",
+  "short_name": "Хвост",
+  "description": "Ветклиника «Доктор Хвост» и 15 лабораторных по управлению ИТ-проектами",
+  "start_url": "/app",
+  "display": "standalone",
+  "background_color": "#f2faf8",
+  "theme_color": "#0b7d70",
+  "lang": "ru",
+  "icons": [{ "src": "/static/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

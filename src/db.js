@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { seed } from './seed.js';
+import { seedLabs } from './labseed.js';
 
 export const MIGRATIONS = [
   // v1 — первая версия сайта
@@ -333,7 +334,7 @@ export function openDb(path = process.env.CLINIC_DB || 'data/clinic.db', { demo 
   db.exec('PRAGMA foreign_keys = ON;');
   if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   migrate(db);
-  if (demo) seed(db);
+  if (demo) { seed(db); seedLabs(db); }
   return db;
 }
 

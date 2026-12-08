@@ -2,9 +2,18 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Запустить сайт ветклиники",
+      "label": "Запустить приложение и сайт",
       "type": "shell",
       "command": "node src/server.js",
+      "isBackground": true,
+      "problemMatcher": [],
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "Запустить с доступом с телефона (Wi-Fi)",
+      "type": "shell",
+      "command": "node src/server.js",
+      "options": { "env": { "HOST": "0.0.0.0" } },
       "isBackground": true,
       "problemMatcher": []
     },
@@ -13,6 +22,12 @@
       "type": "shell",
       "command": "node --test",
       "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Сбросить базу (учебные примеры заново)",
+      "type": "shell",
+      "command": "npm run reset-db",
       "problemMatcher": []
     }
   ]
