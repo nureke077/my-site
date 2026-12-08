@@ -17,7 +17,7 @@ export async function api(path, { method = 'GET', body } = {}) {
 }
 
 // Свободное время врача — тот же расчёт, что на сайте (/api/slots)
-export const slots = (vet, date, service) => api(`/api/slots?vet=${vet}&date=${date}&service=${service}`);
+export const slots = (vet, date, service, exclude) => api(`/api/slots?vet=${vet}&date=${date}&service=${service}${exclude ? `&exclude=${exclude}` : ''}`);
 
 // /api/triage принимает форму (как на сайте) — отправляем форму с токеном
 export async function triage(text) {

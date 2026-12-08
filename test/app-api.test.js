@@ -99,6 +99,36 @@ test('права: владелец не видит лабораторные; з�
   assert.equal((await call(c, `/api/appointments/${id}/cancel`, 'POST', {})).status, 200);
 });
 
+test('приложение: перенос записи и отзыв после приёма', async () => {
+  const c = await login('client@khvost.local', 'Client12345');
+  const my = await (await call(c, '/api/my')).json();
+  const vet = db.prepare("SELECT user_id FROM doctors WHERE specialty = 'Терапевт' LIMIT 1").get().user_id;
+  let date = addDays(localDate(), 20);
+  while (!db.prepare('SELECT 1 FROM vet_schedule WHERE vet_id = ? AND weekday = ?').get(vet, weekday(date))) date = addDays(date, 1);
+  const free = (await (await call(c, `/api/slots?vet=${vet}&date=${date}&service=1`)).json()).slots.filter((x) => x.free).map((x) => x.time);
+  const book = (time) => call(c, '/api/book', 'POST', { pet_id: my.pets[0].id, service_id: 1, vet_id: vet, date, time });
+  const id = (await (await book(free[0])).json()).id;
+  const other = (await (await book(free[2])).json()).id;
+
+  // перенос: на чужое занятое время нельзя, на свободное — можно; CSRF обязателен
+  assert.equal((await call(c, `/api/appointments/${id}/reschedule`, 'POST', { date, time: free[2] })).status, 400);
+  assert.equal((await call(c, `/api/appointments/${id}/reschedule`, 'POST', { date, time: free[1] }, 'wrong')).status, 403);
+  const moved = await call(c, `/api/appointments/${id}/reschedule`, 'POST', { date, time: free[1] });
+  assert.equal(moved.status, 200);
+  assert.equal(db.prepare('SELECT starts_at FROM appointments WHERE id = ?').get(id).starts_at, `${date}T${free[1]}`);
+
+  // отзыв: только после завершённого приёма, оценка 1–5, один раз
+  assert.equal((await call(c, `/api/appointments/${id}/review`, 'POST', { rating: 5 })).status, 400);
+  db.prepare("UPDATE appointments SET status = 'done' WHERE id = ?").run(id);
+  assert.equal((await call(c, `/api/appointments/${id}/reschedule`, 'POST', { date, time: free[3] })).status, 400, 'завершённую не переносим');
+  assert.equal((await call(c, `/api/appointments/${id}/review`, 'POST', { rating: 7 })).status, 400);
+  assert.equal((await call(c, `/api/appointments/${id}/review`, 'POST', { rating: 4, comment: 'Спасибо' })).status, 201);
+  assert.equal((await call(c, `/api/appointments/${id}/review`, 'POST', { rating: 5 })).status, 409);
+  const after = await (await call(c, '/api/my')).json();
+  assert.equal(after.appointments.find((a) => a.id === id).has_review, true);
+  assert.equal(after.appointments.find((a) => a.id === other).has_review, false);
+});
+
 test('ЛЗ 13 из приложения: черновик по фактам', async () => {
   const s = await login('admin@khvost.local', 'Admin12345');
   const r = await call(s, '/api/lab13/draft', 'POST', { repo: 'nureke077/my-site', from: '2026-11-16', to: '2026-11-22' });

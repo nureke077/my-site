@@ -90,7 +90,10 @@ export default function register(app) {
     need(ctx, ['client']);
     const pets = db.prepare(`SELECT p.*, (SELECT 1 FROM pet_photos ph WHERE ph.pet_id = p.id) AS has_photo
       FROM pets p WHERE owner_id = ? ORDER BY name`).all(ctx.user.id);
-    const appts = db.prepare(`${app.apptSql} WHERE p.owner_id = ? ORDER BY a.starts_at DESC LIMIT 60`).all(ctx.user.id);
+    const reviewed = new Set(db.prepare(`SELECT r.appointment_id AS id FROM reviews r JOIN appointments a ON a.id = r.appointment_id
+      JOIN pets p ON p.id = a.pet_id WHERE p.owner_id = ?`).all(ctx.user.id).map((r) => r.id));
+    const appts = db.prepare(`${app.apptSql} WHERE p.owner_id = ? ORDER BY a.starts_at DESC LIMIT 60`).all(ctx.user.id)
+      .map((a) => ({ ...a, has_review: reviewed.has(a.id) }));
     const records = db.prepare(`SELECT r.*, a.starts_at FROM records r JOIN appointments a ON a.id = r.appointment_id
       JOIN pets p ON p.id = a.pet_id WHERE p.owner_id = ? ORDER BY a.starts_at DESC`).all(ctx.user.id);
     json(res, { pets, appointments: appts, records, now: localDateTime() });
@@ -120,6 +123,36 @@ export default function register(app) {
     db.prepare("UPDATE appointments SET status = 'cancelled' WHERE id = ?").run(a.id);
     log(db, ctx.user.id, 'Отмена (приложение)', `#${a.id}`);
     json(res, { ok: true });
+  });
+
+  route('POST', '/api/appointments/:id/reschedule', async (ctx, res, req, { id }) => {
+    const f = await mutate(ctx, req, ['client']);
+    const a = app.apptById(id);
+    if (!a || a.owner_id !== ctx.user.id) throw new HttpError(404);
+    if (a.status !== 'booked' || a.starts_at <= localDateTime()) throw new HttpError(400, 'Эту запись уже нельзя изменить. Позвоните в клинику.');
+    const error = checkBookingDate(f.date) ?? (!isTime(f.time) ? 'Выберите время.' : null)
+      ?? slotProblem(db, a.vet_id, f.date, f.time, a.duration_min, { excludeId: a.id });
+    if (error) throw new HttpError(400, error);
+    const to = `${f.date}T${f.time}`;
+    db.prepare('UPDATE appointments SET starts_at = ? WHERE id = ?').run(to, a.id);
+    log(db, ctx.user.id, 'Перенос (приложение)', `#${a.id} ${a.pet_name}: ${a.starts_at.replace('T', ' ')} → ${to.replace('T', ' ')}`);
+    json(res, { ok: true, starts_at: to });
+  });
+
+  route('POST', '/api/appointments/:id/review', async (ctx, res, req, { id }) => {
+    const f = await mutate(ctx, req, ['client']);
+    const a = app.apptById(id);
+    if (!a || a.owner_id !== ctx.user.id || a.status !== 'done') throw new HttpError(400, 'Отзыв можно оставить после завершённого приёма.');
+    const rating = Number(f.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new HttpError(400, 'Поставьте оценку от 1 до 5.');
+    try {
+      db.prepare('INSERT INTO reviews (appointment_id, rating, comment) VALUES (?, ?, ?)').run(a.id, rating, String(f.comment ?? '').slice(0, 300));
+    } catch (e) {
+      if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Вы уже оставили отзыв об этом приёме.');
+      throw e;
+    }
+    log(db, ctx.user.id, 'Отзыв (приложение)', `${a.vet_name}: ${rating}/5`);
+    json(res, { ok: true }, 201);
   });
 
   route('POST', '/api/pets', async (ctx, res, req) => {

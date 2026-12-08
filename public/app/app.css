@@ -165,6 +165,11 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .83rem; }
 .slot { border: 1.5px solid var(--line); background: #fff; border-radius: 10px; padding: 8px 0; font-weight: 700; cursor: pointer; }
 .slot.on { background: var(--brand); color: #fff; border-color: var(--brand); }
 .slot:disabled { opacity: .35; text-decoration: line-through; }
+.row .acts { flex: none; display: flex; flex-direction: column; gap: 4px; }
+.row .acts .btn { padding: 5px 10px; font-size: .78rem; }
+.stars { display: flex; gap: 6px; justify-content: center; }
+.stars button { border: 0; background: none; font-size: 2.2rem; line-height: 1; color: #cfd8d6; cursor: pointer; padding: 2px; }
+.stars button.on { color: #f5b301; }
 .ai { display: flex; gap: 10px; background: var(--info-soft); color: #1d3b80; border-radius: 14px; padding: 10px 12px; font-size: .88rem; }
 .ai.urgent { background: var(--bad-soft); color: #7d1d16; }
 .ai .badge { flex: none; background: #3d5afe; color: #fff; font-size: .68rem; font-weight: 800; padding: 3px 7px; border-radius: 6px; height: fit-content; }
