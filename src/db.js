@@ -269,6 +269,47 @@ export const MIGRATIONS = [
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   );
   `,
+
+  // v5 — мобильное приложение: данные 15 лабораторных, доска задач команды и история переходов
+  `
+  -- Универсальное хранилище лабораторных: каждая запись — JSON по схеме из public/app/js/labs/schema.js
+  CREATE TABLE lab_items (
+    id         INTEGER PRIMARY KEY,
+    lab        INTEGER NOT NULL CHECK (lab BETWEEN 1 AND 15),
+    kind       TEXT NOT NULL,                 -- вид записи внутри лабораторной (vacancy, risk, story…)
+    data       TEXT NOT NULL DEFAULT '{}',    -- поля записи (JSON)
+    example    INTEGER NOT NULL DEFAULT 0,    -- 1 — учебный пример, команда заменяет своими данными
+    position   INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX lab_items_kind ON lab_items(lab, kind, position);
+
+  -- ЛЗ 2 и ЛЗ 9: доска задач команды
+  CREATE TABLE tasks (
+    id         INTEGER PRIMARY KEY,
+    title      TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'Backlog'
+               CHECK (status IN ('Backlog','Ready','In progress','Review','Blocked','Done')),
+    size       TEXT CHECK (size IN ('S','M','L')),
+    owner      TEXT,
+    iteration  TEXT,
+    risk_id    TEXT,
+    type       TEXT NOT NULL DEFAULT 'story' CHECK (type IN ('story','bug','tech','risk')),
+    example    INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  -- Каждый переход статуса с датой: из этого считаются время цикла, throughput, WIP и CFD
+  CREATE TABLE task_events (
+    id         INTEGER PRIMARY KEY,
+    task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    from_status TEXT,
+    to_status  TEXT NOT NULL,
+    at         TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX task_events_task ON task_events(task_id, at);
+  `,
 ];
 
 function migrate(db) {

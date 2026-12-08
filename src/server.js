@@ -14,12 +14,14 @@ import registerAdmin from './routes/admin.js';
 import registerAi from './routes/ai.js';
 import registerPm from './routes/pm.js';
 import registerLabReports from './routes/labreport.js';
+import registerApi from './routes/api.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = join(ROOT, 'public');
 const MIME = {
   '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json',
 };
 
 const FLASH = {
@@ -103,13 +105,18 @@ export function createApp(db, { backupDir = process.env.CLINIC_BACKUPS || 'backu
   registerAi(app);
   registerPm(app);
   registerLabReports(app);
+  registerApi(app);
+  // Мобильное приложение: одна страница, экраны переключаются в браузере (public/app/)
+  app.route('GET', '/app', async (ctx, res) => {
+    send(res, 200, await readFile(join(PUBLIC, 'app', 'index.html')), { 'Cache-Control': 'no-cache' });
+  });
 
   async function serveStatic(res, pathname) {
     const file = normalize(join(PUBLIC, pathname.slice('/static/'.length)));
     if (!file.startsWith(PUBLIC)) throw new HttpError(404);
     try {
       const data = await readFile(file);
-      send(res, 200, data, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'public, max-age=300' });
+      send(res, 200, data, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': pathname.startsWith('/static/app/') ? 'no-cache' : 'public, max-age=300' });
     } catch {
       throw new HttpError(404);
     }
@@ -135,7 +142,7 @@ export function createApp(db, { backupDir = process.env.CLINIC_BACKUPS || 'backu
     } catch (e) {
       if (res.headersSent) return res.end();
       const status = e instanceof HttpError ? e.status : 500;
-      if (status === 401) return redirect(res, '/login');
+      if (status === 401 && !url.pathname.startsWith('/api/')) return redirect(res, '/login');
       if (status === 500) console.error(e);
       if (url.pathname.startsWith('/api/')) {
         return send(res, status, JSON.stringify({ error: e.message || 'error' }), { 'Content-Type': 'application/json; charset=utf-8' });
